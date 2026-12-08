@@ -6,6 +6,7 @@ import type {
   RoomPeerPayload,
   ServerToClientEvents,
   SocketData,
+  UserRole,
 } from "../types/models.js";
 import type { TypedSocket } from "./authMiddleware.js";
 import {
@@ -32,10 +33,41 @@ export type TypedIOServer = SocketIOServer<
   SocketData
 >;
 
+const REFRESH_GRACE_MS = 3000;
+
+// Key: `${sessionId}:${userId}` -> pending leave timer for refresh overlap
+const pendingLeaveTimers = new Map<string, NodeJS.Timeout>();
+
 function isValidUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value
   );
+}
+
+function presenceKey(sessionId: string, userId: string): string {
+  return `${sessionId}:${userId}`;
+}
+
+async function shouldEmitJoinSystemMessage(
+  sessionId: string,
+  role: UserRole
+): Promise<boolean> {
+  const joinContent = formatPresenceSystemMessage(role, "joined");
+  const { data: lastMsg } = await supabase
+    .from("messages")
+    .select("type, content")
+    .eq("session_id", sessionId)
+    .eq("type", "system")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  // Avoid duplicate consecutive "Mentor/Student joined" after server restarts
+  if (lastMsg && lastMsg.content === joinContent) {
+    return false;
+  }
+
+  return true;
 }
 
 export function registerSessionHandlers(io: TypedIOServer): void {
@@ -88,6 +120,14 @@ export function registerSessionHandlers(io: TypedIOServer): void {
           return;
         }
 
+        const key = presenceKey(sessionId, currentUser.id);
+        const pendingLeave = pendingLeaveTimers.get(key);
+        const reconnectedWithinGrace = Boolean(pendingLeave);
+        if (pendingLeave) {
+          clearTimeout(pendingLeave);
+          pendingLeaveTimers.delete(key);
+        }
+
         const previousSessionId = socket.data.activeSessionId;
         if (previousSessionId && previousSessionId !== sessionId) {
           await socket.leave(previousSessionId);
@@ -133,12 +173,18 @@ export function registerSessionHandlers(io: TypedIOServer): void {
           fullName: currentUser.full_name,
         });
 
-        if (!userAlreadyPresent) {
-          void emitSystemChatMessage(
-            io,
+        if (!userAlreadyPresent && !reconnectedWithinGrace) {
+          const shouldEmit = await shouldEmitJoinSystemMessage(
             sessionId,
-            formatPresenceSystemMessage(currentUser.role, "joined")
+            currentUser.role
           );
+          if (shouldEmit) {
+            void emitSystemChatMessage(
+              io,
+              sessionId,
+              formatPresenceSystemMessage(currentUser.role, "joined")
+            );
+          }
         }
       } catch (error) {
         console.error("Error in join-session:", error);
@@ -160,7 +206,6 @@ export function registerSessionHandlers(io: TypedIOServer): void {
         (s) => s.data.user?.id === currentUser.id
       );
 
-      // Avoid false peer:disconnected during overlapping page-refresh reconnects
       if (!userStillConnected) {
         const payload = {
           userId: currentUser.id,
@@ -169,11 +214,24 @@ export function registerSessionHandlers(io: TypedIOServer): void {
         socket.to(sessionId).emit("peer:disconnected", payload);
         socket.to(sessionId).emit("user-left", payload);
 
-        void emitSystemChatMessage(
-          io,
-          sessionId,
-          formatPresenceSystemMessage(currentUser.role, "left")
-        );
+        // Wait briefly before persisting "left" so quick page refreshes don't spam chat
+        const key = presenceKey(sessionId, currentUser.id);
+        const existingTimer = pendingLeaveTimers.get(key);
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+        }
+
+        const leaveTimer = setTimeout(() => {
+          pendingLeaveTimers.delete(key);
+          void emitSystemChatMessage(
+            io,
+            sessionId,
+            formatPresenceSystemMessage(currentUser.role, "left")
+          );
+        }, REFRESH_GRACE_MS);
+
+        leaveTimer.unref();
+        pendingLeaveTimers.set(key, leaveTimer);
       }
 
       if (remainingSockets.length === 0) {

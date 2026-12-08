@@ -9,6 +9,7 @@ export interface VideoPanelProps {
   readonly localStream: MediaStream | null;
   readonly remoteStream: MediaStream | null;
   readonly connectionState: RTCPeerConnectionState | "idle";
+  readonly peerPresent: boolean;
   readonly peerConnected: boolean;
   readonly peerDisconnected: boolean;
   readonly peerName: string | null;
@@ -18,24 +19,29 @@ export interface VideoPanelProps {
   readonly mediaError: string | null;
   readonly onToggleMute: () => void;
   readonly onToggleCamera: () => void;
+  readonly onRetryVideo?: () => void;
 }
 
 function getStatusLabel(
   connectionState: RTCPeerConnectionState | "idle",
+  peerPresent: boolean,
   peerConnected: boolean,
   peerDisconnected: boolean
 ): string {
   if (peerConnected || connectionState === "connected") {
     return "Connected";
   }
-  if (peerDisconnected) {
-    return "Waiting for peer to reconnect...";
-  }
   if (connectionState === "failed") {
     return "Video connection failed (firewall/NAT blocked P2P)";
   }
+  if (peerDisconnected) {
+    return "Waiting for peer to reconnect...";
+  }
   if (connectionState === "connecting") {
-    return "Connecting...";
+    return "Establishing video call...";
+  }
+  if (peerPresent) {
+    return "Peer joined — waiting for video handshake...";
   }
   return "Waiting for peer...";
 }
@@ -44,6 +50,7 @@ export function VideoPanel({
   localStream,
   remoteStream,
   connectionState,
+  peerPresent,
   peerConnected,
   peerDisconnected,
   peerName,
@@ -53,6 +60,7 @@ export function VideoPanel({
   mediaError,
   onToggleMute,
   onToggleCamera,
+  onRetryVideo,
 }: VideoPanelProps) {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -78,6 +86,7 @@ export function VideoPanel({
     peerName ?? (userRole === "mentor" ? "Student" : "Mentor");
   const statusLabel = getStatusLabel(
     connectionState,
+    peerPresent,
     peerConnected,
     peerDisconnected
   );
@@ -103,6 +112,15 @@ export function VideoPanel({
             </div>
             <p className="text-sm font-medium text-zinc-200">{peerLabel}</p>
             <p className="text-xs text-zinc-400">{statusLabel}</p>
+            {peerPresent && !peerConnected && onRetryVideo && (
+              <button
+                type="button"
+                onClick={onRetryVideo}
+                className="mt-1 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
+              >
+                Retry Video
+              </button>
+            )}
           </div>
         )}
 

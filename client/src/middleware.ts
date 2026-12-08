@@ -48,22 +48,34 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     },
   });
 
-  // Read session cookie locally for fast navigation gating;
-  // pages, Express verifyAuth, and Supabase RLS verify the JWT on data access.
   const {
     data: { session },
   } = await supabase.auth.getSession();
 
+  let hasValidSession = Boolean(session);
+
+  // Only hit remote Supabase auth when access token is expired or near expiry
+  if (session) {
+    const expiresAtMs = (session.expires_at ?? 0) * 1000;
+    if (expiresAtMs <= Date.now() + 30_000) {
+      const {
+        data: { user },
+        error,
+      } = await supabase.auth.getUser();
+      hasValidSession = Boolean(user && !error);
+    }
+  }
+
   const { pathname, search } = request.nextUrl;
 
-  if (!session && isProtectedPath(pathname)) {
+  if (!hasValidSession && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.searchParams.set("next", `${pathname}${search}`);
     return NextResponse.redirect(loginUrl);
   }
 
-  if (session && isAuthRoute(pathname)) {
+  if (hasValidSession && isAuthRoute(pathname)) {
     const dashboardUrl = request.nextUrl.clone();
     dashboardUrl.pathname = "/dashboard";
     dashboardUrl.search = "";

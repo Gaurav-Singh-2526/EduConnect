@@ -87,6 +87,12 @@ function DashboardContent() {
         },
       });
 
+      if (response.status === 401) {
+        await fetch("/auth/logout", { method: "POST" });
+        router.replace("/login");
+        throw new Error("Session expired. Redirecting to login...");
+      }
+
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {
           message?: string;
@@ -99,7 +105,7 @@ function DashboardContent() {
       setPastSessions(data.pastSessions);
       return data;
     },
-    []
+    [router]
   );
 
   useEffect(() => {
@@ -181,6 +187,12 @@ function DashboardContent() {
         },
       });
 
+      if (response.status === 401) {
+        await fetch("/auth/logout", { method: "POST" });
+        router.replace("/login");
+        throw new Error("Session expired. Redirecting to login...");
+      }
+
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {
           message?: string;
@@ -217,6 +229,12 @@ function DashboardContent() {
           "Content-Type": "application/json",
         },
       });
+
+      if (response.status === 401) {
+        await fetch("/auth/logout", { method: "POST" });
+        router.replace("/login");
+        throw new Error("Session expired. Redirecting to login...");
+      }
 
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {
@@ -259,6 +277,12 @@ function DashboardContent() {
         },
         body: JSON.stringify({ invite_code: trimmed }),
       });
+
+      if (response.status === 401) {
+        await fetch("/auth/logout", { method: "POST" });
+        router.replace("/login");
+        throw new Error("Session expired. Redirecting to login...");
+      }
 
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as {

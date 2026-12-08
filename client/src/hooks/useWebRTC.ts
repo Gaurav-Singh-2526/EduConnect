@@ -13,6 +13,7 @@ export interface UseWebRTCParams {
   readonly sessionId: string;
   readonly userRole: UserRole;
   readonly roomJoined: boolean;
+  readonly iceServers?: readonly RTCIceServer[];
   readonly enabled?: boolean;
   readonly onSessionEnded?: () => void;
 }
@@ -28,10 +29,11 @@ export interface UseWebRTCReturn {
   readonly mediaError: string | null;
   readonly toggleMute: () => void;
   readonly toggleCamera: () => void;
+  readonly retryConnection: () => void;
   readonly cleanup: () => void;
 }
 
-const ICE_SERVERS: RTCIceServer[] = [
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
 ];
@@ -48,6 +50,7 @@ export function useWebRTC({
   sessionId,
   userRole,
   roomJoined,
+  iceServers,
   enabled = true,
   onSessionEnded,
 }: UseWebRTCParams): UseWebRTCReturn {
@@ -69,7 +72,17 @@ export function useWebRTC({
   const localMediaPromiseRef = useRef<Promise<MediaStream | null> | null>(null);
   const pendingIceCandidatesRef = useRef<RTCIceCandidateInit[]>([]);
   const isMountedRef = useRef<boolean>(true);
+  const iceServersRef = useRef<RTCIceServer[]>(
+    iceServers && iceServers.length > 0 ? [...iceServers] : DEFAULT_ICE_SERVERS
+  );
   const onSessionEndedRef = useRef<(() => void) | undefined>(onSessionEnded);
+
+  useEffect(() => {
+    iceServersRef.current =
+      iceServers && iceServers.length > 0
+        ? [...iceServers]
+        : DEFAULT_ICE_SERVERS;
+  }, [iceServers]);
 
   useEffect(() => {
     onSessionEndedRef.current = onSessionEnded;
@@ -81,6 +94,7 @@ export function useWebRTC({
       pc.onicecandidate = null;
       pc.ontrack = null;
       pc.onconnectionstatechange = null;
+      pc.oniceconnectionstatechange = null;
       pc.close();
       peerConnectionRef.current = null;
     }
@@ -146,7 +160,6 @@ export function useWebRTC({
         setMediaReady(true);
         return stream;
       } catch (primaryError) {
-        // Fallback to audio-only if camera is already in use by another tab/browser
         try {
           const audioStream = await navigator.mediaDevices.getUserMedia({
             video: false,
@@ -161,7 +174,9 @@ export function useWebRTC({
           localStreamRef.current = audioStream;
           setLocalStream(audioStream);
           setIsCameraOff(true);
-          setMediaError("Camera busy or unavailable — connected with audio only.");
+          setMediaError(
+            "Camera busy or unavailable — connected with audio only."
+          );
           setMediaReady(true);
           return audioStream;
         } catch {
@@ -189,9 +204,12 @@ export function useWebRTC({
       }
 
       const pc = new RTCPeerConnection({
-        iceServers: ICE_SERVERS,
+        iceServers: iceServersRef.current,
       });
       peerConnectionRef.current = pc;
+      if (isMountedRef.current) {
+        setConnectionState("connecting");
+      }
 
       const media = await ensureLocalMedia();
       if (media && media.getTracks().length > 0) {
@@ -205,7 +223,6 @@ export function useWebRTC({
           pc.addTransceiver("video", { direction: "recvonly" });
         }
       } else {
-        // Ensure SDP still negotiates media reception when local capture is unavailable
         pc.addTransceiver("audio", { direction: "recvonly" });
         pc.addTransceiver("video", { direction: "recvonly" });
       }
@@ -251,6 +268,19 @@ export function useWebRTC({
           sessionId,
           candidate: payload,
         });
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        if (!isMountedRef.current) return;
+        const iceState = pc.iceConnectionState;
+        if (iceState === "connected" || iceState === "completed") {
+          setPeerConnected(true);
+          setPeerDisconnected(false);
+          setConnectionState("connected");
+        } else if (iceState === "failed") {
+          setPeerConnected(false);
+          setConnectionState("failed");
+        }
       };
 
       pc.onconnectionstatechange = () => {
@@ -326,15 +356,7 @@ export function useWebRTC({
     };
   }, [cleanup, enabled, ensureLocalMedia]);
 
-  // Announce webrtc:ready once both room is joined and local media is ready
-  useEffect(() => {
-    if (!enabled || !socket || !roomJoined || !mediaReady) {
-      return;
-    }
-    socket.emit("webrtc:ready", { sessionId });
-  }, [enabled, mediaReady, roomJoined, sessionId, socket]);
-
-  // Bind Socket.io WebRTC signaling listeners
+  // Bind Socket.io WebRTC signaling listeners BEFORE emitting webrtc:ready
   useEffect(() => {
     if (!enabled || !socket) {
       return;
@@ -405,7 +427,6 @@ export function useWebRTC({
         usernameFragment: payload.candidate.usernameFragment ?? undefined,
       };
 
-      // Buffer ICE candidates until remoteDescription is set
       if (!pc || !pc.remoteDescription) {
         pendingIceCandidatesRef.current.push(candidateInit);
         return;
@@ -460,6 +481,19 @@ export function useWebRTC({
     userRole,
   ]);
 
+  // Announce webrtc:ready AFTER listeners are registered
+  useEffect(() => {
+    if (!enabled || !socket || !roomJoined || !mediaReady) {
+      return;
+    }
+    socket.emit("webrtc:ready", { sessionId });
+  }, [enabled, mediaReady, roomJoined, sessionId, socket]);
+
+  const retryConnection = useCallback(() => {
+    if (!socket || !roomJoined) return;
+    socket.emit("webrtc:ready", { sessionId });
+  }, [roomJoined, sessionId, socket]);
+
   const toggleMute = useCallback(() => {
     const stream = localStreamRef.current;
     if (!stream) return;
@@ -493,6 +527,7 @@ export function useWebRTC({
     mediaError,
     toggleMute,
     toggleCamera,
+    retryConnection,
     cleanup,
   };
 }

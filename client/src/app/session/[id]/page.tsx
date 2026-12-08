@@ -21,6 +21,9 @@ export default function SessionWorkspacePage() {
   const [session, setSession] = useState<MentorshipSession | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [socketUrl, setSocketUrl] = useState<string | null>(null);
+  const [iceServers, setIceServers] = useState<RTCIceServer[] | undefined>(
+    undefined
+  );
   const [socket, setSocket] = useState<TypedClientSocket | null>(null);
   const [roomJoined, setRoomJoined] = useState<boolean>(false);
   const [peerPresent, setPeerPresent] = useState<boolean>(false);
@@ -53,6 +56,7 @@ export default function SessionWorkspacePage() {
         const authData = (await authRes.json()) as {
           accessToken: string;
           socketUrl: string;
+          iceServers?: RTCIceServer[];
         };
 
         const sessionRes = await fetch(`/api/sessions/${sessionId}`, {
@@ -62,6 +66,12 @@ export default function SessionWorkspacePage() {
         });
 
         if (cancelled) return;
+
+        if (sessionRes.status === 401) {
+          await fetch("/auth/logout", { method: "POST" });
+          router.replace("/login");
+          return;
+        }
 
         if (!sessionRes.ok) {
           const body = (await sessionRes.json().catch(() => null)) as {
@@ -97,6 +107,7 @@ export default function SessionWorkspacePage() {
         setSession(data.session);
         setAccessToken(authData.accessToken);
         setSocketUrl(authData.socketUrl);
+        setIceServers(authData.iceServers);
         setLoading(false);
       } catch (error) {
         if (!cancelled) {
@@ -160,6 +171,8 @@ export default function SessionWorkspacePage() {
         setPeerPresent(true);
         setPeerWasDisconnected(false);
         setPeerName(firstPeer.fullName);
+      } else {
+        setPeerPresent(false);
       }
     };
 
@@ -220,6 +233,7 @@ export default function SessionWorkspacePage() {
     sessionId,
     userRole: profile?.role ?? "student",
     roomJoined,
+    iceServers,
     enabled: Boolean(profile && session),
     onSessionEnded: handleSessionEndedRedirect,
   });
@@ -405,6 +419,7 @@ export default function SessionWorkspacePage() {
               localStream={webrtc.localStream}
               remoteStream={webrtc.remoteStream}
               connectionState={webrtc.connectionState}
+              peerPresent={peerPresent}
               peerConnected={webrtc.peerConnected}
               peerDisconnected={
                 webrtc.peerDisconnected || peerWasDisconnected
@@ -416,6 +431,7 @@ export default function SessionWorkspacePage() {
               mediaError={webrtc.mediaError}
               onToggleMute={webrtc.toggleMute}
               onToggleCamera={webrtc.toggleCamera}
+              onRetryVideo={webrtc.retryConnection}
             />
           </div>
 

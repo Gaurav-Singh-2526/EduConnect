@@ -33,6 +33,7 @@ export async function verifyAuth(
     );
 
     if (authError || !authData.user) {
+      console.warn("verifyAuth token rejected:", authError?.message ?? "no user");
       res
         .status(401)
         .json({ message: "Invalid or expired authentication token." });
