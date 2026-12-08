@@ -1,0 +1,417 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { Check, Copy, LogOut } from "lucide-react";
+import { io } from "socket.io-client";
+import { SessionChat } from "@/components/SessionChat";
+import { SharedCodeEditor } from "@/components/SharedCodeEditor";
+import { VideoPanel } from "@/components/VideoPanel";
+import { useWebRTC } from "@/hooks/useWebRTC";
+import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
+import type { MentorshipSession, Profile } from "@/types/database";
+import type { RoomPeerPayload, TypedClientSocket } from "@/types/socket";
+import { cn } from "@/lib/utils";
+
+export default function SessionWorkspacePage() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const sessionId = params.id;
+
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [session, setSession] = useState<MentorshipSession | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [socket, setSocket] = useState<TypedClientSocket | null>(null);
+  const [roomJoined, setRoomJoined] = useState<boolean>(false);
+  const [peerPresent, setPeerPresent] = useState<boolean>(false);
+  const [peerWasDisconnected, setPeerWasDisconnected] =
+    useState<boolean>(false);
+  const [peerName, setPeerName] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
+  const [endingSession, setEndingSession] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // 1. Load authenticated profile, JWT, and session metadata from Supabase
+  useEffect(() => {
+    const supabase = getSupabaseBrowserClient();
+    let cancelled = false;
+
+    const bootstrapSession = async (): Promise<void> => {
+      setLoading(true);
+      setErrorMessage(null);
+
+      const {
+        data: { session: authSession },
+        error: authError,
+      } = await supabase.auth.getSession();
+
+      if (cancelled) return;
+
+      if (authError || !authSession) {
+        router.replace("/login");
+        return;
+      }
+
+      const [
+        { data: userProfile, error: profileError },
+        { data: sessionRow, error: sessionError },
+      ] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("*")
+          .eq("id", authSession.user.id)
+          .maybeSingle(),
+        supabase.from("sessions").select("*").eq("id", sessionId).maybeSingle(),
+      ]);
+
+      if (cancelled) return;
+
+      if (profileError || !userProfile) {
+        setErrorMessage("Unable to load user profile.");
+        setLoading(false);
+        return;
+      }
+
+      if (sessionError || !sessionRow) {
+        setErrorMessage("Session not found or access denied.");
+        setLoading(false);
+        return;
+      }
+
+      if (sessionRow.status === "ended") {
+        setErrorMessage("This mentorship session has already ended.");
+        setLoading(false);
+        return;
+      }
+
+      const isParticipant =
+        sessionRow.mentor_id === userProfile.id ||
+        sessionRow.student_id === userProfile.id;
+
+      if (!isParticipant) {
+        setErrorMessage("You are not assigned to this session.");
+        setLoading(false);
+        return;
+      }
+
+      setProfile(userProfile);
+      setSession(sessionRow);
+      setAccessToken(authSession.access_token);
+      setLoading(false);
+    };
+
+    void bootstrapSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router, sessionId]);
+
+  const profileId = profile?.id ?? null;
+  const sessionRowId = session?.id ?? null;
+
+  // 2. Connect authenticated Socket.io client & handle room/reconnect lifecycle
+  useEffect(() => {
+    if (!accessToken || !profileId || !sessionRowId) {
+      return;
+    }
+
+    const socketUrl =
+      process.env.NEXT_PUBLIC_SOCKET_URL?.trim() || "http://localhost:4000";
+
+    const clientSocket: TypedClientSocket = io(socketUrl, {
+      auth: { token: accessToken },
+      transports: ["websocket", "polling"],
+    });
+
+    setSocket(clientSocket);
+    setRoomJoined(false);
+
+    const handleConnect = (): void => {
+      setRoomJoined(false);
+      clientSocket.emit("join-session", { sessionId });
+    };
+
+    const handleDisconnect = (): void => {
+      setRoomJoined(false);
+    };
+
+    const handleSessionJoined = (payload: {
+      sessionId: string;
+      peers: readonly RoomPeerPayload[];
+    }): void => {
+      if (payload.sessionId !== sessionId) return;
+      setRoomJoined(true);
+      const firstPeer = payload.peers[0];
+      if (firstPeer) {
+        setPeerPresent(true);
+        setPeerWasDisconnected(false);
+        setPeerName(firstPeer.fullName);
+      }
+    };
+
+    const handleUserJoined = (peer: RoomPeerPayload): void => {
+      setPeerPresent(true);
+      setPeerWasDisconnected(false);
+      setPeerName(peer.fullName);
+      setSession((prev) => (prev ? { ...prev, status: "active" } : prev));
+    };
+
+    const handlePeerReady = (): void => {
+      setPeerPresent(true);
+      setPeerWasDisconnected(false);
+    };
+
+    const handlePeerDisconnected = (): void => {
+      setPeerPresent(false);
+      setPeerWasDisconnected(true);
+    };
+
+    const handleSessionError = (payload: { message: string }): void => {
+      setErrorMessage(payload.message);
+    };
+
+    clientSocket.on("connect", handleConnect);
+    clientSocket.on("disconnect", handleDisconnect);
+    clientSocket.on("session:joined", handleSessionJoined);
+    clientSocket.on("user-joined", handleUserJoined);
+    clientSocket.on("webrtc:ready", handlePeerReady);
+    clientSocket.on("peer:disconnected", handlePeerDisconnected);
+    clientSocket.on("user-left", handlePeerDisconnected);
+    clientSocket.on("session:error", handleSessionError);
+
+    return () => {
+      clientSocket.off("connect", handleConnect);
+      clientSocket.off("disconnect", handleDisconnect);
+      clientSocket.off("session:joined", handleSessionJoined);
+      clientSocket.off("user-joined", handleUserJoined);
+      clientSocket.off("webrtc:ready", handlePeerReady);
+      clientSocket.off("peer:disconnected", handlePeerDisconnected);
+      clientSocket.off("user-left", handlePeerDisconnected);
+      clientSocket.off("session:error", handleSessionError);
+      clientSocket.disconnect();
+      setRoomJoined(false);
+      setSocket(null);
+    };
+  }, [accessToken, profileId, sessionId, sessionRowId]);
+
+  const handleSessionEndedRedirect = useCallback(() => {
+    socket?.disconnect();
+    router.replace("/dashboard");
+  }, [router, socket]);
+
+  const webrtc = useWebRTC({
+    socket,
+    sessionId,
+    userRole: profile?.role ?? "student",
+    roomJoined,
+    enabled: Boolean(profile && session),
+    onSessionEnded: handleSessionEndedRedirect,
+  });
+
+  const handleCopyInvite = async (): Promise<void> => {
+    if (!session) return;
+    try {
+      await navigator.clipboard.writeText(session.invite_code);
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  const handleLeaveSession = (): void => {
+    webrtc.cleanup();
+    socket?.disconnect();
+    router.replace("/dashboard");
+  };
+
+  const handleEndSession = async (): Promise<void> => {
+    if (!profile || profile.role !== "mentor" || !accessToken || endingSession) {
+      return;
+    }
+
+    setEndingSession(true);
+    try {
+      const apiUrl =
+        process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:4000";
+
+      const response = await fetch(`${apiUrl}/api/sessions/${sessionId}/end`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+      });
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        throw new Error(body?.message ?? "Failed to end session.");
+      }
+
+      webrtc.cleanup();
+      socket?.disconnect();
+      router.replace("/dashboard");
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Failed to end session."
+      );
+      setEndingSession(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <main className="flex h-screen items-center justify-center bg-[#f8f9fb] text-sm text-gray-500">
+        Loading mentorship session...
+      </main>
+    );
+  }
+
+  if (errorMessage || !profile || !session) {
+    return (
+      <main className="flex h-screen flex-col items-center justify-center gap-4 bg-[#f8f9fb] px-6 text-center text-gray-900">
+        <p className="text-base font-medium text-red-600">
+          {errorMessage ?? "Unable to open session."}
+        </p>
+        <button
+          type="button"
+          onClick={() => router.replace("/dashboard")}
+          className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+        >
+          Back to Dashboard
+        </button>
+      </main>
+    );
+  }
+
+  const isConnected = peerPresent || webrtc.peerConnected;
+  const peerStatusText = isConnected
+    ? "Connected"
+    : peerWasDisconnected || webrtc.peerDisconnected
+      ? "Waiting for peer to reconnect..."
+      : "Waiting for peer...";
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#f8f9fb] text-gray-900">
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-sm font-semibold tracking-tight text-gray-900">
+            EduConnect Session
+          </h1>
+
+          <span className="rounded-md border border-gray-200 bg-gray-100 px-2 py-0.5 text-[11px] font-medium capitalize text-gray-700">
+            {session.status}
+          </span>
+
+          <button
+            type="button"
+            onClick={() => {
+              void handleCopyInvite();
+            }}
+            className="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-mono text-gray-700 transition hover:bg-gray-50"
+            title="Copy session invite code"
+          >
+            <span>Code: {session.invite_code}</span>
+            {copiedInvite ? (
+              <Check className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+              isConnected
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-amber-200 bg-amber-50 text-amber-700"
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                isConnected ? "bg-emerald-500" : "bg-amber-500"
+              )}
+            />
+            {peerStatusText}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {profile.role === "student" && (
+            <button
+              type="button"
+              onClick={handleLeaveSession}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Leave Session
+            </button>
+          )}
+
+          {profile.role === "mentor" && (
+            <button
+              type="button"
+              disabled={endingSession}
+              onClick={() => {
+                void handleEndSession();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              {endingSession ? "Ending..." : "End Session"}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Main Split-Screen Workspace */}
+      <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        {/* Left (65%): Shared Monaco Code Editor */}
+        <section className="h-[55%] min-h-0 w-full border-b border-gray-200 lg:h-full lg:w-[65%] lg:border-b-0 lg:border-r">
+          <SharedCodeEditor
+            sessionId={sessionId}
+            socket={socket}
+            roomJoined={roomJoined}
+          />
+        </section>
+
+        {/* Right (35%): Stacked 1-on-1 Video Panel + Session Chat */}
+        <aside className="flex h-[45%] min-h-0 w-full flex-col lg:h-full lg:w-[35%]">
+          <div className="h-1/2 min-h-0">
+            <VideoPanel
+              localStream={webrtc.localStream}
+              remoteStream={webrtc.remoteStream}
+              connectionState={webrtc.connectionState}
+              peerConnected={webrtc.peerConnected}
+              peerDisconnected={
+                webrtc.peerDisconnected || peerWasDisconnected
+              }
+              peerName={peerName}
+              userRole={profile.role}
+              isMuted={webrtc.isMuted}
+              isCameraOff={webrtc.isCameraOff}
+              mediaError={webrtc.mediaError}
+              onToggleMute={webrtc.toggleMute}
+              onToggleCamera={webrtc.toggleCamera}
+            />
+          </div>
+
+          <div className="h-1/2 min-h-0">
+            <SessionChat
+              sessionId={sessionId}
+              currentUserId={profile.id}
+              socket={roomJoined ? socket : null}
+              accessToken={accessToken}
+            />
+          </div>
+        </aside>
+      </main>
+    </div>
+  );
+}
