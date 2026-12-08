@@ -3,7 +3,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import type { UserRole } from "@/types/database";
 import { cn } from "@/lib/utils";
 
@@ -33,25 +32,29 @@ export default function SignupPage() {
     setSubmitting(true);
 
     try {
-      const supabase = getSupabaseBrowserClient();
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-        options: {
-          data: {
-            role,
-            full_name: fullName.trim(),
-          },
-        },
+      const response = await fetch("/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          role,
+          fullName: fullName.trim(),
+        }),
       });
 
-      if (error) {
-        setErrorMessage(error.message);
+      const body = (await response.json().catch(() => null)) as {
+        message?: string;
+        sessionActive?: boolean;
+      } | null;
+
+      if (!response.ok) {
+        setErrorMessage(body?.message ?? "Failed to create account.");
         setSubmitting(false);
         return;
       }
 
-      if (data.session) {
+      if (body?.sessionActive) {
         router.replace("/dashboard");
         return;
       }

@@ -308,6 +308,55 @@ export function createSessionsRouter(io: TypedIOServer): Router {
     }
   );
 
+  // GET /api/sessions/:id — Fetch single session details + participant check
+  router.get(
+    "/:id",
+    async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+      const user = req.user;
+      if (!user) {
+        res.status(401).json({ message: "Unauthorized." });
+        return;
+      }
+
+      const sessionId = req.params.id;
+      if (typeof sessionId !== "string" || !isValidUuid(sessionId)) {
+        res.status(400).json({ message: "Invalid session ID." });
+        return;
+      }
+
+      const { data: session, error } = await supabase
+        .from("sessions")
+        .select("*")
+        .eq("id", sessionId)
+        .maybeSingle();
+
+      if (error) {
+        res.status(500).json({ message: error.message });
+        return;
+      }
+
+      if (!session) {
+        res.status(404).json({ message: "Session not found." });
+        return;
+      }
+
+      const isParticipant =
+        session.mentor_id === user.id || session.student_id === user.id;
+
+      if (!isParticipant) {
+        res.status(403).json({
+          message: "You are not assigned to this session.",
+        });
+        return;
+      }
+
+      res.status(200).json({
+        profile: user,
+        session,
+      });
+    }
+  );
+
   // GET /api/sessions/:id/messages — Chronological chat history for authorized participants
   router.get(
     "/:id/messages",

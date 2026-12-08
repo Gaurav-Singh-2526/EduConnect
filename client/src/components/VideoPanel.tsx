@@ -31,6 +31,9 @@ function getStatusLabel(
   if (peerDisconnected) {
     return "Waiting for peer to reconnect...";
   }
+  if (connectionState === "failed") {
+    return "Video connection failed (firewall/NAT blocked P2P)";
+  }
   if (connectionState === "connecting") {
     return "Connecting...";
   }

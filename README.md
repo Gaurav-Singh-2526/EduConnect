@@ -57,10 +57,10 @@ Copy `.env.example` in each package:
 
 - **Client (`/client/.env.local`):**
   ```env
-  NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
-  NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
-  NEXT_PUBLIC_API_URL=http://localhost:4000
-  NEXT_PUBLIC_SOCKET_URL=http://localhost:4000
+  SUPABASE_URL=https://your-project-ref.supabase.co
+  SUPABASE_ANON_KEY=your-supabase-anon-key
+  API_URL=http://localhost:4000
+  SOCKET_URL=http://localhost:4000
   ```
 - **Server (`/server/.env`):**
   ```env

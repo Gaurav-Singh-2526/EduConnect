@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Send } from "lucide-react";
-import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import type { ChatMessageBroadcast, TypedClientSocket } from "@/types/socket";
 import { cn } from "@/lib/utils";
 
@@ -51,9 +50,11 @@ export function SessionChat({
       try {
         let token = accessToken ?? null;
         if (!token) {
-          const supabase = getSupabaseBrowserClient();
-          const { data } = await supabase.auth.getSession();
-          token = data.session?.access_token ?? null;
+          const authRes = await fetch("/auth/session");
+          if (authRes.ok) {
+            const authData = (await authRes.json()) as { accessToken?: string };
+            token = authData.accessToken ?? null;
+          }
         }
 
         if (!token || cancelled) {
@@ -61,17 +62,11 @@ export function SessionChat({
           return;
         }
 
-        const apiUrl =
-          process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:4000";
-
-        const response = await fetch(
-          `${apiUrl}/api/sessions/${sessionId}/messages`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          }
-        );
+        const response = await fetch(`/api/sessions/${sessionId}/messages`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
 
         if (cancelled) return;
 

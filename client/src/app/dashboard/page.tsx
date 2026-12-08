@@ -18,7 +18,6 @@ import {
   StopCircle,
   X,
 } from "lucide-react";
-import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
 import type { MentorshipSession, Profile, UserRole } from "@/types/database";
 import { cn } from "@/lib/utils";
 
@@ -80,12 +79,9 @@ function DashboardContent() {
   const [inviteInput, setInviteInput] = useState<string>(initialInviteCode);
   const [joiningSession, setJoiningSession] = useState<boolean>(false);
 
-  const apiUrl =
-    process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:4000";
-
   const fetchSessions = useCallback(
     async (token: string): Promise<ActiveSessionsResponse> => {
-      const response = await fetch(`${apiUrl}/api/sessions/active`, {
+      const response = await fetch("/api/sessions/active", {
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -103,34 +99,32 @@ function DashboardContent() {
       setPastSessions(data.pastSessions);
       return data;
     },
-    [apiUrl]
+    []
   );
 
   useEffect(() => {
-    const supabase = getSupabaseBrowserClient();
     let cancelled = false;
 
     const loadDashboard = async (): Promise<void> => {
       setLoading(true);
       setErrorMessage(null);
 
-      const {
-        data: { session: authSession },
-        error: authError,
-      } = await supabase.auth.getSession();
-
-      if (cancelled) return;
-
-      if (authError || !authSession) {
-        router.replace("/login");
-        return;
-      }
-
-      setAccessToken(authSession.access_token);
-
       try {
-        // Single backend call verifies auth, provisions profile if needed, and loads sessions
-        const data = await fetchSessions(authSession.access_token);
+        const sessionRes = await fetch("/auth/session");
+        if (cancelled) return;
+
+        if (!sessionRes.ok) {
+          router.replace("/login");
+          return;
+        }
+
+        const authData = (await sessionRes.json()) as {
+          accessToken: string;
+        };
+
+        setAccessToken(authData.accessToken);
+
+        const data = await fetchSessions(authData.accessToken);
         if (cancelled) return;
 
         if (data.profile) {
@@ -139,18 +133,7 @@ function DashboardContent() {
             created_at: new Date().toISOString(),
           });
         } else {
-          const { data: userProfile, error: profileError } = await supabase
-            .from("profiles")
-            .select("*")
-            .eq("id", authSession.user.id)
-            .maybeSingle();
-
-          if (cancelled) return;
-          if (profileError || !userProfile) {
-            setErrorMessage("Unable to load user profile.");
-          } else {
-            setProfile(userProfile);
-          }
+          setErrorMessage("Unable to load user profile.");
         }
       } catch (error) {
         if (!cancelled) {
@@ -190,7 +173,7 @@ function DashboardContent() {
     setCreatingSession(true);
 
     try {
-      const response = await fetch(`${apiUrl}/api/sessions/create`, {
+      const response = await fetch("/api/sessions/create", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -227,7 +210,7 @@ function DashboardContent() {
     setEndingSessionId(sessionId);
 
     try {
-      const response = await fetch(`${apiUrl}/api/sessions/${sessionId}/end`, {
+      const response = await fetch(`/api/sessions/${sessionId}/end`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -268,7 +251,7 @@ function DashboardContent() {
     setJoiningSession(true);
 
     try {
-      const response = await fetch(`${apiUrl}/api/sessions/join`, {
+      const response = await fetch("/api/sessions/join", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -295,8 +278,7 @@ function DashboardContent() {
   };
 
   const handleLogout = async (): Promise<void> => {
-    const supabase = getSupabaseBrowserClient();
-    await supabase.auth.signOut();
+    await fetch("/auth/logout", { method: "POST" });
     router.replace("/");
   };
 

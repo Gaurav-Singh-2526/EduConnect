@@ -8,8 +8,7 @@ import { SessionChat } from "@/components/SessionChat";
 import { SharedCodeEditor } from "@/components/SharedCodeEditor";
 import { VideoPanel } from "@/components/VideoPanel";
 import { useWebRTC } from "@/hooks/useWebRTC";
-import { getSupabaseBrowserClient } from "@/lib/supabase/browser";
-import type { MentorshipSession, Profile } from "@/types/database";
+import type { MentorshipSession, Profile, UserRole } from "@/types/database";
 import type { RoomPeerPayload, TypedClientSocket } from "@/types/socket";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +20,7 @@ export default function SessionWorkspacePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [session, setSession] = useState<MentorshipSession | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [socketUrl, setSocketUrl] = useState<string | null>(null);
   const [socket, setSocket] = useState<TypedClientSocket | null>(null);
   const [roomJoined, setRoomJoined] = useState<boolean>(false);
   const [peerPresent, setPeerPresent] = useState<boolean>(false);
@@ -30,75 +30,84 @@ export default function SessionWorkspacePage() {
   const [copiedInvite, setCopiedInvite] = useState<boolean>(false);
   const [endingSession, setEndingSession] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
+  const [socketError, setSocketError] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // 1. Load authenticated profile, JWT, and session metadata from Supabase
+  // 1. Load authenticated profile, JWT, socket URL, and session metadata
   useEffect(() => {
-    const supabase = getSupabaseBrowserClient();
     let cancelled = false;
 
     const bootstrapSession = async (): Promise<void> => {
       setLoading(true);
       setErrorMessage(null);
 
-      const {
-        data: { session: authSession },
-        error: authError,
-      } = await supabase.auth.getSession();
+      try {
+        const authRes = await fetch("/auth/session");
+        if (cancelled) return;
 
-      if (cancelled) return;
+        if (!authRes.ok) {
+          router.replace("/login");
+          return;
+        }
 
-      if (authError || !authSession) {
-        router.replace("/login");
-        return;
-      }
+        const authData = (await authRes.json()) as {
+          accessToken: string;
+          socketUrl: string;
+        };
 
-      const [
-        { data: userProfile, error: profileError },
-        { data: sessionRow, error: sessionError },
-      ] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", authSession.user.id)
-          .maybeSingle(),
-        supabase.from("sessions").select("*").eq("id", sessionId).maybeSingle(),
-      ]);
+        const sessionRes = await fetch(`/api/sessions/${sessionId}`, {
+          headers: {
+            Authorization: `Bearer ${authData.accessToken}`,
+          },
+        });
 
-      if (cancelled) return;
+        if (cancelled) return;
 
-      if (profileError || !userProfile) {
-        setErrorMessage("Unable to load user profile.");
+        if (!sessionRes.ok) {
+          const body = (await sessionRes.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          setErrorMessage(
+            body?.message ?? "Session not found or access denied."
+          );
+          setLoading(false);
+          return;
+        }
+
+        const data = (await sessionRes.json()) as {
+          profile: {
+            id: string;
+            email: string;
+            full_name: string | null;
+            role: UserRole;
+          };
+          session: MentorshipSession;
+        };
+
+        if (data.session.status === "ended") {
+          setErrorMessage("This mentorship session has already ended.");
+          setLoading(false);
+          return;
+        }
+
+        setProfile({
+          ...data.profile,
+          created_at: new Date().toISOString(),
+        });
+        setSession(data.session);
+        setAccessToken(authData.accessToken);
+        setSocketUrl(authData.socketUrl);
         setLoading(false);
-        return;
+      } catch (error) {
+        if (!cancelled) {
+          setErrorMessage(
+            error instanceof Error
+              ? error.message
+              : "Unable to load mentorship session."
+          );
+          setLoading(false);
+        }
       }
-
-      if (sessionError || !sessionRow) {
-        setErrorMessage("Session not found or access denied.");
-        setLoading(false);
-        return;
-      }
-
-      if (sessionRow.status === "ended") {
-        setErrorMessage("This mentorship session has already ended.");
-        setLoading(false);
-        return;
-      }
-
-      const isParticipant =
-        sessionRow.mentor_id === userProfile.id ||
-        sessionRow.student_id === userProfile.id;
-
-      if (!isParticipant) {
-        setErrorMessage("You are not assigned to this session.");
-        setLoading(false);
-        return;
-      }
-
-      setProfile(userProfile);
-      setSession(sessionRow);
-      setAccessToken(authSession.access_token);
-      setLoading(false);
     };
 
     void bootstrapSession();
@@ -113,12 +122,9 @@ export default function SessionWorkspacePage() {
 
   // 2. Connect authenticated Socket.io client & handle room/reconnect lifecycle
   useEffect(() => {
-    if (!accessToken || !profileId || !sessionRowId) {
+    if (!accessToken || !socketUrl || !profileId || !sessionRowId) {
       return;
     }
-
-    const socketUrl =
-      process.env.NEXT_PUBLIC_SOCKET_URL?.trim() || "http://localhost:4000";
 
     const clientSocket: TypedClientSocket = io(socketUrl, {
       auth: { token: accessToken },
@@ -130,7 +136,13 @@ export default function SessionWorkspacePage() {
 
     const handleConnect = (): void => {
       setRoomJoined(false);
+      setSocketError(null);
       clientSocket.emit("join-session", { sessionId });
+    };
+
+    const handleConnectError = (err: Error): void => {
+      setRoomJoined(false);
+      setSocketError(`Realtime connection failed (${socketUrl}): ${err.message}`);
     };
 
     const handleDisconnect = (): void => {
@@ -173,6 +185,7 @@ export default function SessionWorkspacePage() {
     };
 
     clientSocket.on("connect", handleConnect);
+    clientSocket.on("connect_error", handleConnectError);
     clientSocket.on("disconnect", handleDisconnect);
     clientSocket.on("session:joined", handleSessionJoined);
     clientSocket.on("user-joined", handleUserJoined);
@@ -183,6 +196,7 @@ export default function SessionWorkspacePage() {
 
     return () => {
       clientSocket.off("connect", handleConnect);
+      clientSocket.off("connect_error", handleConnectError);
       clientSocket.off("disconnect", handleDisconnect);
       clientSocket.off("session:joined", handleSessionJoined);
       clientSocket.off("user-joined", handleUserJoined);
@@ -194,7 +208,7 @@ export default function SessionWorkspacePage() {
       setRoomJoined(false);
       setSocket(null);
     };
-  }, [accessToken, profileId, sessionId, sessionRowId]);
+  }, [accessToken, profileId, sessionId, sessionRowId, socketUrl]);
 
   const handleSessionEndedRedirect = useCallback(() => {
     socket?.disconnect();
@@ -234,10 +248,7 @@ export default function SessionWorkspacePage() {
 
     setEndingSession(true);
     try {
-      const apiUrl =
-        process.env.NEXT_PUBLIC_API_URL?.trim() || "http://localhost:4000";
-
-      const response = await fetch(`${apiUrl}/api/sessions/${sessionId}/end`, {
+      const response = await fetch(`/api/sessions/${sessionId}/end`, {
         method: "PATCH",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -369,6 +380,12 @@ export default function SessionWorkspacePage() {
           )}
         </div>
       </header>
+
+      {socketError && (
+        <div className="border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
+          {socketError}
+        </div>
+      )}
 
       {/* Main Split-Screen Workspace */}
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">

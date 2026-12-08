@@ -5,6 +5,7 @@ dotenv.config();
 interface EnvConfig {
   readonly port: number;
   readonly clientOrigin: string;
+  readonly allowedOrigins: string[];
   readonly supabaseUrl: string;
   readonly supabaseServiceRoleKey: string;
 }
@@ -25,9 +26,21 @@ function parsePort(rawPort: string | undefined): number {
   return parsed;
 }
 
+function parseAllowedOrigins(raw: string | undefined): string[] {
+  const source = raw?.trim() || "http://localhost:3000";
+  const origins = source
+    .split(",")
+    .map((item) => item.trim().replace(/\/+$/, ""))
+    .filter((item) => item.length > 0);
+  return origins.length > 0 ? origins : ["http://localhost:3000"];
+}
+
+const allowedOrigins = parseAllowedOrigins(process.env.CLIENT_ORIGIN);
+
 export const env: EnvConfig = {
   port: parsePort(process.env.PORT),
-  clientOrigin: process.env.CLIENT_ORIGIN?.trim() || "http://localhost:3000",
+  clientOrigin: allowedOrigins[0] ?? "http://localhost:3000",
+  allowedOrigins,
   supabaseUrl: getRequiredEnv("SUPABASE_URL"),
   supabaseServiceRoleKey: getRequiredEnv("SUPABASE_SERVICE_ROLE_KEY"),
 };

@@ -19,7 +19,7 @@ const httpServer = http.createServer(app);
 
 app.use(
   cors({
-    origin: env.clientOrigin,
+    origin: env.allowedOrigins,
     credentials: true,
   })
 );
@@ -40,7 +40,7 @@ export const io = new SocketIOServer<
   SocketData
 >(httpServer, {
   cors: {
-    origin: env.clientOrigin,
+    origin: env.allowedOrigins,
     methods: ["GET", "POST", "PATCH"],
     credentials: true,
   },
