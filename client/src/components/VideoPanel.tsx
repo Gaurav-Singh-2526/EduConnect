@@ -9,6 +9,7 @@ export interface VideoPanelProps {
   readonly localStream: MediaStream | null;
   readonly remoteStream: MediaStream | null;
   readonly connectionState: RTCPeerConnectionState | "idle";
+  readonly handshakeStage?: string;
   readonly peerPresent: boolean;
   readonly peerConnected: boolean;
   readonly peerDisconnected: boolean;
@@ -24,6 +25,7 @@ export interface VideoPanelProps {
 
 function getStatusLabel(
   connectionState: RTCPeerConnectionState | "idle",
+  handshakeStage: string | undefined,
   peerPresent: boolean,
   peerConnected: boolean,
   peerDisconnected: boolean
@@ -38,10 +40,10 @@ function getStatusLabel(
     return "Waiting for peer to reconnect...";
   }
   if (connectionState === "connecting") {
-    return "Establishing video call...";
+    return `Establishing video call (${handshakeStage ?? "connecting"})...`;
   }
   if (peerPresent) {
-    return "Peer joined — waiting for video handshake...";
+    return `Peer joined (${handshakeStage ?? "waiting for video"})`;
   }
   return "Waiting for peer...";
 }
@@ -50,6 +52,7 @@ export function VideoPanel({
   localStream,
   remoteStream,
   connectionState,
+  handshakeStage,
   peerPresent,
   peerConnected,
   peerDisconnected,
@@ -86,6 +89,7 @@ export function VideoPanel({
     peerName ?? (userRole === "mentor" ? "Student" : "Mentor");
   const statusLabel = getStatusLabel(
     connectionState,
+    handshakeStage,
     peerPresent,
     peerConnected,
     peerDisconnected

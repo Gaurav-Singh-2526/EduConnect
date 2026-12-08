@@ -419,6 +419,7 @@ export default function SessionWorkspacePage() {
               localStream={webrtc.localStream}
               remoteStream={webrtc.remoteStream}
               connectionState={webrtc.connectionState}
+              handshakeStage={webrtc.handshakeStage}
               peerPresent={peerPresent}
               peerConnected={webrtc.peerConnected}
               peerDisconnected={

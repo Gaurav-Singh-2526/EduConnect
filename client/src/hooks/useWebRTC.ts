@@ -22,6 +22,7 @@ export interface UseWebRTCReturn {
   readonly localStream: MediaStream | null;
   readonly remoteStream: MediaStream | null;
   readonly connectionState: RTCPeerConnectionState | "idle";
+  readonly handshakeStage: string;
   readonly peerConnected: boolean;
   readonly peerDisconnected: boolean;
   readonly isMuted: boolean;
@@ -37,6 +38,24 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun.l.google.com:19302" },
   { urls: "stun:stun1.l.google.com:19302" },
 ];
+
+const MEDIA_TIMEOUT_MS = 6000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 function stopMediaStream(stream: MediaStream | null): void {
   if (!stream) return;
@@ -65,6 +84,7 @@ export function useWebRTC({
   const [isCameraOff, setIsCameraOff] = useState<boolean>(false);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [mediaReady, setMediaReady] = useState<boolean>(false);
+  const [handshakeStage, setHandshakeStage] = useState<string>("idle");
 
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -144,10 +164,15 @@ export function useWebRTC({
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: true,
-        });
+        setHandshakeStage("acquiring-media");
+        const stream = await withTimeout(
+          navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: true,
+          }),
+          MEDIA_TIMEOUT_MS,
+          "Camera/mic prompt timed out"
+        );
 
         if (!isMountedRef.current) {
           stopMediaStream(stream);
@@ -158,13 +183,18 @@ export function useWebRTC({
         setLocalStream(stream);
         setMediaError(null);
         setMediaReady(true);
+        setHandshakeStage("media-ready");
         return stream;
       } catch (primaryError) {
         try {
-          const audioStream = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: true,
-          });
+          const audioStream = await withTimeout(
+            navigator.mediaDevices.getUserMedia({
+              video: false,
+              audio: true,
+            }),
+            MEDIA_TIMEOUT_MS,
+            "Microphone prompt timed out"
+          );
 
           if (!isMountedRef.current) {
             stopMediaStream(audioStream);
@@ -178,6 +208,7 @@ export function useWebRTC({
             "Camera busy or unavailable — connected with audio only."
           );
           setMediaReady(true);
+          setHandshakeStage("media-ready");
           return audioStream;
         } catch {
           const message =
@@ -187,6 +218,7 @@ export function useWebRTC({
           if (isMountedRef.current) {
             setMediaError(`${message} (receiving peer media only)`);
             setMediaReady(true);
+            setHandshakeStage("media-ready");
           }
           return null;
         }
@@ -322,6 +354,7 @@ export function useWebRTC({
   const initiateOffer = useCallback(
     async (activeSocket: TypedClientSocket): Promise<void> => {
       try {
+        setHandshakeStage("creating-offer");
         const pc = await createPeerConnection(activeSocket);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -335,6 +368,7 @@ export function useWebRTC({
           sessionId,
           sdp: sdpPayload,
         });
+        setHandshakeStage("offer-sent");
       } catch (error) {
         console.error("Failed to initiate WebRTC offer:", error);
       }
@@ -379,6 +413,7 @@ export function useWebRTC({
     }): Promise<void> => {
       try {
         setPeerDisconnected(false);
+        setHandshakeStage("offer-received");
         const pc = await createPeerConnection(socket);
         await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
         await flushPendingIceCandidates(pc);
@@ -395,6 +430,7 @@ export function useWebRTC({
           sessionId,
           sdp: answerPayload,
         });
+        setHandshakeStage("answer-sent");
       } catch (error) {
         console.error("Failed to handle WebRTC offer:", error);
       }
@@ -408,6 +444,7 @@ export function useWebRTC({
       if (!pc) return;
       try {
         setPeerDisconnected(false);
+        setHandshakeStage("answer-received");
         await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
         await flushPendingIceCandidates(pc);
       } catch (error) {
@@ -520,6 +557,7 @@ export function useWebRTC({
     localStream,
     remoteStream,
     connectionState,
+    handshakeStage,
     peerConnected,
     peerDisconnected,
     isMuted,
