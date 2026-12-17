@@ -148,27 +148,27 @@ export function SessionChat({
   return (
     <section
       aria-label="Session Chat"
-      className="flex h-full min-h-0 flex-col border-t border-gray-200 bg-white text-gray-900"
+      className="flex h-full min-h-0 flex-col border-t border-[#2d374b] bg-[#1b2230] text-slate-100"
     >
-      <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-600">
+      <div className="flex items-center justify-between border-b border-[#2d374b] px-4 py-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
           Session Chat
         </h2>
-        <span className="text-[11px] text-gray-400">
+        <span className="text-[11px] text-slate-400">
           {messages.length} {messages.length === 1 ? "message" : "messages"}
         </span>
       </div>
 
       {/* Scrollable Message Feed */}
-      <div className="flex-1 space-y-3 overflow-y-auto bg-[#f8f9fb] px-4 py-3">
+      <div className="flex-1 space-y-3 overflow-y-auto bg-[#141923] px-4 py-3">
         {loadingHistory ? (
-          <p className="text-center text-xs text-gray-500">
+          <p className="text-center text-xs text-slate-400">
             Loading chat history...
           </p>
         ) : historyError ? (
-          <p className="text-center text-xs text-red-600">{historyError}</p>
+          <p className="text-center text-xs text-red-400">{historyError}</p>
         ) : messages.length === 0 ? (
-          <p className="text-center text-xs text-gray-500">
+          <p className="text-center text-xs text-slate-400">
             No messages yet. Say hello to start the session.
           </p>
         ) : (
@@ -177,7 +177,7 @@ export function SessionChat({
               const formattedTime = formatMessageTime(msg.createdAt);
               return (
                 <div key={msg.id} className="flex justify-center py-0.5">
-                  <span className="rounded-full border border-gray-200 bg-white px-3 py-1 text-[11px] text-gray-500">
+                  <span className="rounded-full border border-[#323e54] bg-[#1e2636] px-3 py-1 text-[11px] text-slate-300">
                     {msg.content}
                     {formattedTime ? ` at ${formattedTime}` : ""}
                   </span>
@@ -194,21 +194,21 @@ export function SessionChat({
                   isOwn ? "items-end" : "items-start"
                 )}
               >
-                <div className="mb-1 flex items-center gap-1.5 text-[11px] text-gray-500">
+                <div className="mb-1 flex items-center gap-1.5 text-[11px] text-slate-400">
                   {!isOwn && (
                     <>
-                      <span className="font-medium text-gray-700">
+                      <span className="font-medium text-slate-200">
                         {msg.senderName}
                       </span>
                       {msg.senderRole && (
-                        <span className="rounded bg-gray-200 px-1.5 py-0.5 text-[10px] capitalize text-gray-700">
+                        <span className="rounded bg-[#263145] px-1.5 py-0.5 text-[10px] capitalize text-slate-300">
                           {msg.senderRole}
                         </span>
                       )}
                     </>
                   )}
                   {isOwn && (
-                    <span className="font-medium text-gray-700">You</span>
+                    <span className="font-medium text-slate-200">You</span>
                   )}
                   <span>{formatMessageTime(msg.createdAt)}</span>
                 </div>
@@ -216,8 +216,8 @@ export function SessionChat({
                   className={cn(
                     "max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm",
                     isOwn
-                      ? "bg-blue-600 text-white"
-                      : "border border-gray-200 bg-white text-gray-900"
+                      ? "bg-blue-700 text-slate-50"
+                      : "border border-[#323e54] bg-[#212938] text-slate-100"
                   )}
                 >
                   {msg.content}
@@ -232,7 +232,7 @@ export function SessionChat({
       {/* Input Bar (Enter to Send) */}
       <form
         onSubmit={handleSubmit}
-        className="flex items-center gap-2 border-t border-gray-200 bg-white p-3"
+        className="flex items-center gap-2 border-t border-[#2d374b] bg-[#1b2230] p-3"
       >
         <input
           type="text"
@@ -240,13 +240,13 @@ export function SessionChat({
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Type a message and press Enter..."
           maxLength={4000}
-          className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+          className="flex-1 rounded-lg border border-[#364259] bg-[#141923] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
         />
         <button
           type="submit"
           disabled={!socket || draft.trim().length === 0}
           aria-label="Send message"
-          className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-700 text-slate-50 transition hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Send className="h-4 w-4" />
         </button>

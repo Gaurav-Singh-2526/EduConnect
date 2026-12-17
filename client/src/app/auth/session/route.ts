@@ -53,7 +53,9 @@ export async function GET(): Promise<NextResponse> {
     }
 
     const socketUrl = (
-      process.env.SOCKET_URL?.trim() || "http://localhost:4000"
+      process.env.SOCKET_URL?.trim() ||
+      process.env.API_URL?.trim() ||
+      "http://localhost:4000"
     ).replace(/\/+$/, "");
 
     return NextResponse.json({

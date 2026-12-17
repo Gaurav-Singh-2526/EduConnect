@@ -39,7 +39,26 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: "stun:stun1.l.google.com:19302" },
 ];
 
-const MEDIA_TIMEOUT_MS = 6000;
+const MEDIA_TIMEOUT_MS = 15000;
+
+function formatCameraFallbackReason(error: unknown): string {
+  if (error instanceof DOMException) {
+    if (error.name === "NotAllowedError" || error.name === "PermissionDeniedError") {
+      return "Camera permission denied — allow camera access in browser site settings (audio only).";
+    }
+    if (error.name === "NotFoundError" || error.name === "DevicesNotFoundError") {
+      return "No camera device detected — connected with audio only.";
+    }
+    if (error.name === "NotReadableError" || error.name === "TrackStartError") {
+      return "Camera is in use by another app or failed to start — connected with audio only.";
+    }
+    return `Camera unavailable (${error.name}: ${error.message}) — connected with audio only.`;
+  }
+  if (error instanceof Error) {
+    return `Camera unavailable (${error.message}) — connected with audio only.`;
+  }
+  return "Camera unavailable — connected with audio only.";
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -204,9 +223,7 @@ export function useWebRTC({
           localStreamRef.current = audioStream;
           setLocalStream(audioStream);
           setIsCameraOff(true);
-          setMediaError(
-            "Camera busy or unavailable — connected with audio only."
-          );
+          setMediaError(formatCameraFallbackReason(primaryError));
           setMediaReady(true);
           setHandshakeStage("media-ready");
           return audioStream;
@@ -249,14 +266,14 @@ export function useWebRTC({
           pc.addTrack(track, media);
         }
         if (media.getAudioTracks().length === 0) {
-          pc.addTransceiver("audio", { direction: "recvonly" });
+          pc.addTransceiver("audio", { direction: "sendrecv" });
         }
         if (media.getVideoTracks().length === 0) {
-          pc.addTransceiver("video", { direction: "recvonly" });
+          pc.addTransceiver("video", { direction: "sendrecv" });
         }
       } else {
-        pc.addTransceiver("audio", { direction: "recvonly" });
-        pc.addTransceiver("video", { direction: "recvonly" });
+        pc.addTransceiver("audio", { direction: "sendrecv" });
+        pc.addTransceiver("video", { direction: "sendrecv" });
       }
 
       const incomingStream = new MediaStream();
@@ -544,7 +561,65 @@ export function useWebRTC({
 
   const toggleCamera = useCallback(() => {
     const stream = localStreamRef.current;
-    if (!stream) return;
+
+    // If camera wasn't acquired earlier (0 video tracks), retry getUserMedia on toggle
+    if (!stream || stream.getVideoTracks().length === 0) {
+      void (async () => {
+        try {
+          if (!navigator.mediaDevices?.getUserMedia) return;
+          const camStream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+          });
+          const videoTrack = camStream.getVideoTracks()[0];
+          if (!videoTrack) {
+            stopMediaStream(camStream);
+            return;
+          }
+
+          if (!localStreamRef.current) {
+            localStreamRef.current = camStream;
+          } else {
+            localStreamRef.current.addTrack(videoTrack);
+          }
+
+          const pc = peerConnectionRef.current;
+          if (pc) {
+            const videoSender = pc
+              .getSenders()
+              .find(
+                (sender) =>
+                  sender.track?.kind === "video" ||
+                  pc
+                    .getTransceivers()
+                    .some(
+                      (t) =>
+                        t.sender === sender && t.receiver.track.kind === "video"
+                    )
+              );
+
+            if (videoSender) {
+              await videoSender.replaceTrack(videoTrack);
+              const videoTransceiver = pc
+                .getTransceivers()
+                .find((t) => t.sender === videoSender);
+              if (videoTransceiver && videoTransceiver.direction === "recvonly") {
+                videoTransceiver.direction = "sendrecv";
+              }
+            } else if (localStreamRef.current) {
+              pc.addTrack(videoTrack, localStreamRef.current);
+            }
+          }
+
+          setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+          setIsCameraOff(false);
+          setMediaError(null);
+        } catch (err) {
+          setMediaError(formatCameraFallbackReason(err));
+        }
+      })();
+      return;
+    }
+
     let nextCameraOff = !isCameraOff;
     for (const videoTrack of stream.getVideoTracks()) {
       videoTrack.enabled = !videoTrack.enabled;

@@ -28,24 +28,49 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    const supabase = createSupabaseServerClient();
-    const { data, error } = await supabase.auth.signUp({
-      email: body.email.trim(),
-      password: body.password,
-      options: {
-        data: {
-          role: body.role,
-          full_name: body.fullName.trim(),
-        },
-      },
+    const email = body.email.trim();
+    const password = body.password;
+    const fullName = body.fullName.trim();
+    const role = body.role;
+
+    const apiUrl = (
+      process.env.API_URL?.trim() ||
+      process.env.SOCKET_URL?.trim() ||
+      "http://localhost:4000"
+    ).replace(/\/+$/, "");
+
+    // Create & auto-confirm user via backend admin API so no email verification step is required
+    const createRes = await fetch(`${apiUrl}/api/auth/signup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, fullName, role }),
     });
 
-    if (error) {
-      return NextResponse.json({ message: error.message }, { status: 400 });
+    if (!createRes.ok) {
+      const errBody = (await createRes.json().catch(() => null)) as {
+        message?: string;
+      } | null;
+      return NextResponse.json(
+        { message: errBody?.message ?? "Failed to create account." },
+        { status: createRes.status >= 400 && createRes.status < 500 ? createRes.status : 400 }
+      );
+    }
+
+    const supabase = createSupabaseServerClient();
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+
+    if (error || !data.session) {
+      return NextResponse.json(
+        { message: error?.message ?? "Account created, please log in." },
+        { status: 400 }
+      );
     }
 
     return NextResponse.json({
-      sessionActive: Boolean(data.session),
+      sessionActive: true,
     });
   } catch (error) {
     return NextResponse.json(

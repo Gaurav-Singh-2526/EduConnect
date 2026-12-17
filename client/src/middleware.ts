@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 
 const PROTECTED_PREFIXES = ["/dashboard", "/session"] as const;
-const AUTH_ROUTES = ["/login", "/signup"] as const;
+const AUTH_ROUTES = ["/", "/login", "/signup"] as const;
 
 function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PREFIXES.some(
@@ -79,12 +79,18 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
     const dashboardUrl = request.nextUrl.clone();
     dashboardUrl.pathname = "/dashboard";
     dashboardUrl.search = "";
-    return NextResponse.redirect(dashboardUrl);
+    const redirectRes = NextResponse.redirect(dashboardUrl);
+    redirectRes.headers.set("Cache-Control", "no-store, must-revalidate");
+    return redirectRes;
+  }
+
+  if (isAuthRoute(pathname)) {
+    response.headers.set("Cache-Control", "no-store, must-revalidate");
   }
 
   return response;
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/session/:path*", "/login", "/signup"],
+  matcher: ["/", "/dashboard/:path*", "/session/:path*", "/login", "/signup"],
 };

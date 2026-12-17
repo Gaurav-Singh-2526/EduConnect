@@ -308,6 +308,121 @@ export function createSessionsRouter(io: TypedIOServer): Router {
     }
   );
 
+  // DELETE /api/sessions/ended — Clear all ended sessions for the current user
+  router.delete(
+    "/ended",
+    async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+      const user = req.user;
+      if (!user) {
+        res.status(401).json({ message: "Unauthorized." });
+        return;
+      }
+
+      if (user.role === "mentor") {
+        const { error } = await supabase
+          .from("sessions")
+          .delete()
+          .eq("mentor_id", user.id)
+          .eq("status", "ended");
+
+        if (error) {
+          res.status(500).json({ message: error.message });
+          return;
+        }
+      } else {
+        const { error } = await supabase
+          .from("sessions")
+          .update({ student_id: null })
+          .eq("student_id", user.id)
+          .eq("status", "ended");
+
+        if (error) {
+          res.status(500).json({ message: error.message });
+          return;
+        }
+      }
+
+      res.status(200).json({ ok: true });
+    }
+  );
+
+  // DELETE /api/sessions/:id — Delete (mentor) or remove (student) a single ended session
+  router.delete(
+    "/:id",
+    async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+      const user = req.user;
+      if (!user) {
+        res.status(401).json({ message: "Unauthorized." });
+        return;
+      }
+
+      const sessionId = req.params.id;
+      if (typeof sessionId !== "string" || !isValidUuid(sessionId)) {
+        res.status(400).json({ message: "Invalid session ID." });
+        return;
+      }
+
+      const { data: session, error: findError } = await supabase
+        .from("sessions")
+        .select("id, mentor_id, student_id, status")
+        .eq("id", sessionId)
+        .maybeSingle();
+
+      if (findError) {
+        res.status(500).json({ message: findError.message });
+        return;
+      }
+
+      if (!session) {
+        res.status(404).json({ message: "Session not found." });
+        return;
+      }
+
+      const isMentorOwner =
+        user.role === "mentor" && session.mentor_id === user.id;
+      const isStudentParticipant =
+        user.role === "student" && session.student_id === user.id;
+
+      if (!isMentorOwner && !isStudentParticipant) {
+        res.status(403).json({
+          message: "You are not authorized to remove this session.",
+        });
+        return;
+      }
+
+      if (session.status !== "ended") {
+        res.status(400).json({
+          message: "Only ended sessions can be deleted.",
+        });
+        return;
+      }
+
+      if (isMentorOwner) {
+        const { error: deleteError } = await supabase
+          .from("sessions")
+          .delete()
+          .eq("id", sessionId);
+
+        if (deleteError) {
+          res.status(500).json({ message: deleteError.message });
+          return;
+        }
+      } else {
+        const { error: unlinkError } = await supabase
+          .from("sessions")
+          .update({ student_id: null })
+          .eq("id", sessionId);
+
+        if (unlinkError) {
+          res.status(500).json({ message: unlinkError.message });
+          return;
+        }
+      }
+
+      res.status(200).json({ ok: true, id: sessionId });
+    }
+  );
+
   // GET /api/sessions/:id — Fetch single session details + participant check
   router.get(
     "/:id",

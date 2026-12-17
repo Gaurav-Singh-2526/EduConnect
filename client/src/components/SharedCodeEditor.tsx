@@ -253,16 +253,16 @@ export function SharedCodeEditor({
   return (
     <div className="flex h-full w-full flex-col bg-[#1e1e1e]">
       {/* Editor Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2d374b] bg-[#1b2230] px-4 py-2">
         <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-gray-600">
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
             <span>Language</span>
             <select
               value={language}
               onChange={(e) =>
                 handleLanguageChange(e.target.value as SupportedLanguage)
               }
-              className="rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-900 focus:border-blue-600 focus:outline-none"
+              className="rounded-lg border border-[#364259] bg-[#232c3d] px-2.5 py-1 text-xs font-medium text-slate-100 focus:border-blue-500 focus:outline-none"
             >
               {LANGUAGE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -276,14 +276,14 @@ export function SharedCodeEditor({
             className={cn(
               "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
               syncStatus === "Synced"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border-amber-200 bg-amber-50 text-amber-700"
+                ? "border-emerald-700/70 bg-emerald-950/60 text-emerald-300"
+                : "border-amber-700/70 bg-amber-950/60 text-amber-300"
             )}
           >
             <span
               className={cn(
                 "h-1.5 w-1.5 rounded-full",
-                syncStatus === "Synced" ? "bg-emerald-500" : "bg-amber-500"
+                syncStatus === "Synced" ? "bg-emerald-400" : "bg-amber-400"
               )}
             />
             {syncStatus}
@@ -295,16 +295,16 @@ export function SharedCodeEditor({
           onClick={() => {
             void handleCopyCode();
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 transition hover:bg-gray-50"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#364259] bg-[#232c3d] px-2.5 py-1 text-xs font-medium text-slate-100 transition hover:bg-[#2b364a]"
         >
           {copiedCode ? (
             <>
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
               Copied
             </>
           ) : (
             <>
-              <Copy className="h-3.5 w-3.5" />
+              <Copy className="h-3.5 w-3.5 text-slate-300" />
               Copy Code
             </>
           )}

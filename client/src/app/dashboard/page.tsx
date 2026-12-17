@@ -12,10 +12,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   LogOut,
   Plus,
   StopCircle,
+  Trash2,
   X,
 } from "lucide-react";
 import type { MentorshipSession, Profile, UserRole } from "@/types/database";
@@ -63,6 +66,7 @@ function DashboardContent() {
   const [activeSessions, setActiveSessions] = useState<MentorshipSession[]>([]);
   const [pastSessions, setPastSessions] = useState<MentorshipSession[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [slowLoad, setSlowLoad] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Mentor states
@@ -74,6 +78,11 @@ function DashboardContent() {
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [endingSessionId, setEndingSessionId] = useState<string | null>(null);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(
+    null
+  );
+  const [clearingEnded, setClearingEnded] = useState<boolean>(false);
+  const [showPastSessions, setShowPastSessions] = useState<boolean>(false);
 
   // Student states
   const [inviteInput, setInviteInput] = useState<string>(initialInviteCode);
@@ -89,7 +98,7 @@ function DashboardContent() {
 
       if (response.status === 401) {
         await fetch("/auth/logout", { method: "POST" });
-        router.replace("/login");
+        window.location.assign("/login");
         throw new Error("Session expired. Redirecting to login...");
       }
 
@@ -105,7 +114,7 @@ function DashboardContent() {
       setPastSessions(data.pastSessions);
       return data;
     },
-    [router]
+    []
   );
 
   useEffect(() => {
@@ -120,7 +129,7 @@ function DashboardContent() {
         if (cancelled) return;
 
         if (!sessionRes.ok) {
-          router.replace("/login");
+          window.location.assign("/login");
           return;
         }
 
@@ -189,7 +198,7 @@ function DashboardContent() {
 
       if (response.status === 401) {
         await fetch("/auth/logout", { method: "POST" });
-        router.replace("/login");
+        window.location.assign("/login");
         throw new Error("Session expired. Redirecting to login...");
       }
 
@@ -232,7 +241,7 @@ function DashboardContent() {
 
       if (response.status === 401) {
         await fetch("/auth/logout", { method: "POST" });
-        router.replace("/login");
+        window.location.assign("/login");
         throw new Error("Session expired. Redirecting to login...");
       }
 
@@ -280,7 +289,7 @@ function DashboardContent() {
 
       if (response.status === 401) {
         await fetch("/auth/logout", { method: "POST" });
-        router.replace("/login");
+        window.location.assign("/login");
         throw new Error("Session expired. Redirecting to login...");
       }
 
@@ -301,29 +310,118 @@ function DashboardContent() {
     }
   };
 
+  const handleDeleteEndedSession = async (sessionId: string): Promise<void> => {
+    if (!accessToken || deletingSessionId) return;
+    setErrorMessage(null);
+    setDeletingSessionId(sessionId);
+
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}`, {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      if (response.status === 401) {
+        await fetch("/auth/logout", { method: "POST" });
+        window.location.assign("/login");
+        return;
+      }
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        throw new Error(body?.message ?? "Failed to delete session.");
+      }
+
+      setPastSessions((prev) => prev.filter((item) => item.id !== sessionId));
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error ? error.message : "Failed to delete session."
+      );
+    } finally {
+      setDeletingSessionId(null);
+    }
+  };
+
+  const handleClearEndedSessions = async (): Promise<void> => {
+    if (!accessToken || clearingEnded || pastSessions.length === 0) return;
+    setErrorMessage(null);
+    setClearingEnded(true);
+
+    try {
+      const response = await fetch("/api/sessions/ended", {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+
+      if (response.status === 401) {
+        await fetch("/auth/logout", { method: "POST" });
+        window.location.assign("/login");
+        return;
+      }
+
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        throw new Error(body?.message ?? "Failed to clear ended sessions.");
+      }
+
+      setPastSessions([]);
+      setShowPastSessions(false);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : "Failed to clear ended sessions."
+      );
+    } finally {
+      setClearingEnded(false);
+    }
+  };
+
   const handleLogout = async (): Promise<void> => {
     await fetch("/auth/logout", { method: "POST" });
-    router.replace("/");
+    window.location.replace("/");
   };
+
+  useEffect(() => {
+    if (!loading) {
+      setSlowLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f8f9fb] text-sm text-gray-500">
-        Loading dashboard...
+      <main className="flex min-h-screen flex-col items-center justify-center gap-2 bg-[#dfe5ee] px-6 text-center text-sm text-slate-700">
+        <span>Loading dashboard...</span>
+        {slowLoad && (
+          <span className="text-xs text-slate-600">
+            Waiting for backend server response (cold starts can take up to 40s)...
+          </span>
+        )}
       </main>
     );
   }
 
   if (!profile) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#f8f9fb] px-6 text-gray-900">
-        <p className="text-sm text-red-600">
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#dfe5ee] px-6 text-slate-900">
+        <p className="text-sm font-medium text-red-700">
           {errorMessage ?? "Unable to load dashboard."}
         </p>
         <button
           type="button"
-          onClick={() => router.replace("/login")}
-          className="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+          onClick={() => window.location.assign("/login")}
+          className="rounded-lg border border-[#b8c4d6] bg-[#f1f4f9] px-4 py-2 text-sm font-medium text-slate-800 hover:bg-[#e5ebf4]"
         >
           Go to Login
         </button>
@@ -334,24 +432,24 @@ function DashboardContent() {
   const currentLiveSession = activeSessions.find((s) => s.status === "active");
 
   return (
-    <div className="min-h-screen bg-[#f8f9fb] text-gray-900">
+    <div className="min-h-screen bg-[#dfe5ee] text-slate-900">
       {/* Header */}
-      <header className="border-b border-gray-200 bg-white">
+      <header className="border-b border-[#c6d0df] bg-[#eef2f8]">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
           <div className="flex items-center gap-3">
             <Link
-              href="/"
-              className="text-base font-semibold tracking-tight text-gray-900"
+              href="/dashboard"
+              className="text-base font-semibold tracking-tight text-slate-900"
             >
               EduConnect
             </Link>
-            <span className="rounded-md border border-gray-200 bg-gray-100 px-2 py-0.5 text-xs font-medium capitalize text-gray-700">
+            <span className="rounded-md border border-[#b8c4d6] bg-[#e2e8f2] px-2 py-0.5 text-xs font-medium capitalize text-slate-800">
               {profile.role}
             </span>
           </div>
 
           <div className="flex items-center gap-4">
-            <span className="hidden text-sm text-gray-600 sm:inline">
+            <span className="hidden text-sm font-medium text-slate-700 sm:inline">
               {profile.full_name ?? profile.email}
             </span>
             <button
@@ -359,7 +457,7 @@ function DashboardContent() {
               onClick={() => {
                 void handleLogout();
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#b8c4d6] bg-[#f7f9fc] px-3 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-[#e5ebf4]"
             >
               <LogOut className="h-3.5 w-3.5" />
               Log out
@@ -370,7 +468,7 @@ function DashboardContent() {
 
       <main className="mx-auto max-w-5xl space-y-8 px-6 py-8">
         {errorMessage && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="rounded-lg border border-red-300 bg-red-100/80 px-4 py-3 text-sm font-medium text-red-900">
             {errorMessage}
           </div>
         )}
@@ -378,12 +476,12 @@ function DashboardContent() {
         {/* Role-Specific Primary Action */}
         {profile.role === "mentor" ? (
           <section className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#c6d0df] bg-[#f1f4f9] p-6 shadow-sm">
               <div>
-                <h2 className="text-lg font-semibold text-gray-900">
+                <h2 className="text-lg font-semibold text-slate-900">
                   Mentor Dashboard
                 </h2>
-                <p className="mt-1 text-sm text-gray-500">
+                <p className="mt-1 text-sm text-slate-600">
                   Create a 1-on-1 mentorship session and share the invite link
                   with your student.
                 </p>
@@ -394,7 +492,7 @@ function DashboardContent() {
                 onClick={() => {
                   void handleCreateSession();
                 }}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-slate-50 transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Plus className="h-4 w-4" />
                 {creatingSession ? "Creating..." : "Create new session"}
@@ -403,13 +501,13 @@ function DashboardContent() {
 
             {/* Newly Created Invite Card */}
             {newInviteInfo && (
-              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-5">
+              <div className="rounded-xl border border-blue-300 bg-[#e6eefc] p-5">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <h3 className="text-sm font-semibold text-blue-900">
+                    <h3 className="text-sm font-semibold text-blue-950">
                       Session Invite Ready
                     </h3>
-                    <p className="mt-1 text-xs text-blue-700">
+                    <p className="mt-1 text-xs text-blue-900">
                       Share this invite code or link with your student so they
                       can join the session.
                     </p>
@@ -418,19 +516,19 @@ function DashboardContent() {
                     type="button"
                     onClick={() => setNewInviteInfo(null)}
                     aria-label="Dismiss invite card"
-                    className="text-blue-600 hover:text-blue-900"
+                    className="text-blue-700 hover:text-blue-950"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-white px-3 py-2">
+                  <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-[#f6f8fc] px-3 py-2">
                     <div>
-                      <span className="block text-[10px] uppercase text-gray-500">
+                      <span className="block text-[10px] font-medium uppercase text-slate-600">
                         Invite Code
                       </span>
-                      <span className="font-mono text-sm font-semibold text-gray-900">
+                      <span className="font-mono text-sm font-semibold text-slate-900">
                         {newInviteInfo.code}
                       </span>
                     </div>
@@ -439,11 +537,11 @@ function DashboardContent() {
                       onClick={() => {
                         void handleCopyText("new-code", newInviteInfo.code);
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#c6d0df] bg-[#eef2f8] px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-[#e1e8f2]"
                     >
                       {copiedKey === "new-code" ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <Check className="h-3.5 w-3.5 text-emerald-700" />
                           Copied
                         </>
                       ) : (
@@ -455,12 +553,12 @@ function DashboardContent() {
                     </button>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-200 bg-[#f6f8fc] px-3 py-2">
                     <div className="min-w-0">
-                      <span className="block text-[10px] uppercase text-gray-500">
+                      <span className="block text-[10px] font-medium uppercase text-slate-600">
                         Invite Link
                       </span>
-                      <span className="block truncate text-xs text-gray-700">
+                      <span className="block truncate text-xs text-slate-800">
                         {newInviteInfo.link}
                       </span>
                     </div>
@@ -469,11 +567,11 @@ function DashboardContent() {
                       onClick={() => {
                         void handleCopyText("new-link", newInviteInfo.link);
                       }}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#c6d0df] bg-[#eef2f8] px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-[#e1e8f2]"
                     >
                       {copiedKey === "new-link" ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <Check className="h-3.5 w-3.5 text-emerald-700" />
                           Copied
                         </>
                       ) : (
@@ -489,7 +587,7 @@ function DashboardContent() {
                 <div className="mt-4">
                   <Link
                     href={`/session/${newInviteInfo.sessionId}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-blue-700"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-medium text-slate-50 transition hover:bg-blue-800"
                   >
                     Enter workspace
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -500,13 +598,13 @@ function DashboardContent() {
           </section>
         ) : (
           <section className="space-y-4">
-            <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+            <div className="rounded-xl border border-[#c6d0df] bg-[#f1f4f9] p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold text-gray-900">
+                  <h2 className="text-lg font-semibold text-slate-900">
                     Join a Session
                   </h2>
-                  <p className="mt-1 text-sm text-gray-500">
+                  <p className="mt-1 text-sm text-slate-600">
                     Paste the invite code or link provided by your mentor.
                   </p>
                 </div>
@@ -515,14 +613,14 @@ function DashboardContent() {
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium",
                     currentLiveSession
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-gray-200 bg-gray-100 text-gray-600"
+                      ? "border-emerald-300 bg-emerald-100/80 text-emerald-900"
+                      : "border-[#b8c4d6] bg-[#e5ebf4] text-slate-700"
                   )}
                 >
                   <span
                     className={cn(
                       "h-2 w-2 rounded-full",
-                      currentLiveSession ? "bg-emerald-500" : "bg-gray-400"
+                      currentLiveSession ? "bg-emerald-600" : "bg-slate-500"
                     )}
                   />
                   {currentLiveSession
@@ -541,12 +639,12 @@ function DashboardContent() {
                   value={inviteInput}
                   onChange={(e) => setInviteInput(e.target.value)}
                   placeholder="Enter invite code (e.g. A7K9P2QX) or paste invite link"
-                  className="flex-1 rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-600 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  className="flex-1 rounded-lg border border-[#b8c4d6] bg-[#f7f9fc] px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-500 focus:border-blue-700 focus:outline-none focus:ring-1 focus:ring-blue-700"
                 />
                 <button
                   type="submit"
                   disabled={joiningSession || inviteInput.trim().length === 0}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2 text-sm font-medium text-slate-50 transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {joiningSession ? "Joining..." : "Join session"}
                   <ArrowRight className="h-4 w-4" />
@@ -558,12 +656,12 @@ function DashboardContent() {
 
         {/* Active & Scheduled Sessions */}
         <section className="space-y-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-700">
             Active &amp; Scheduled Sessions ({activeSessions.length})
           </h3>
 
           {activeSessions.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-gray-300 bg-white p-6 text-center text-sm text-gray-500">
+            <div className="rounded-xl border border-dashed border-[#b8c4d6] bg-[#eef2f8] p-6 text-center text-sm text-slate-600">
               {profile.role === "mentor"
                 ? "No active or scheduled sessions yet. Click Create new session to begin."
                 : "You have no active sessions. Join using a mentor invite code above."}
@@ -573,25 +671,25 @@ function DashboardContent() {
               {activeSessions.map((sessionItem) => (
                 <div
                   key={sessionItem.id}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm"
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#c6d0df] bg-[#f1f4f9] p-4 shadow-sm"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2.5">
-                      <span className="font-mono text-sm font-semibold text-gray-900">
+                      <span className="font-mono text-sm font-semibold text-slate-900">
                         {sessionItem.invite_code}
                       </span>
                       <span
                         className={cn(
                           "rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize",
                           sessionItem.status === "active"
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            : "border-amber-200 bg-amber-50 text-amber-700"
+                            ? "border-emerald-300 bg-emerald-100/80 text-emerald-900"
+                            : "border-amber-300 bg-amber-100/80 text-amber-900"
                         )}
                       >
                         {sessionItem.status}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-slate-600">
                       Created {formatDate(sessionItem.created_at)}
                       {sessionItem.started_at
                         ? ` • Started ${formatDate(sessionItem.started_at)}`
@@ -609,11 +707,11 @@ function DashboardContent() {
                             sessionItem.invite_code
                           );
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#b8c4d6] bg-[#f7f9fc] px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-[#e5ebf4]"
                       >
                         {copiedKey === `code-${sessionItem.id}` ? (
                           <>
-                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            <Check className="h-3.5 w-3.5 text-emerald-700" />
                             Copied
                           </>
                         ) : (
@@ -627,7 +725,7 @@ function DashboardContent() {
 
                     <Link
                       href={`/session/${sessionItem.id}`}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-slate-50 transition hover:bg-blue-800"
                     >
                       Enter Workspace
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -640,7 +738,7 @@ function DashboardContent() {
                         onClick={() => {
                           void handleEndSession(sessionItem.id);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-red-100/80 px-3 py-1.5 text-xs font-medium text-red-800 transition hover:bg-red-200/80 disabled:opacity-50"
                       >
                         <StopCircle className="h-3.5 w-3.5" />
                         {endingSessionId === sessionItem.id
@@ -655,37 +753,74 @@ function DashboardContent() {
           )}
         </section>
 
-        {/* Past Sessions */}
-        <section className="space-y-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">
-            Past Sessions ({pastSessions.length})
-          </h3>
+        {/* Past / Ended Sessions (collapsed by default with Delete + Clear All) */}
+        {pastSessions.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setShowPastSessions((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-700 hover:text-slate-950"
+              >
+                {showPastSessions ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+                Ended Sessions ({pastSessions.length})
+              </button>
 
-          {pastSessions.length === 0 ? (
-            <p className="text-sm text-gray-500">No completed sessions yet.</p>
-          ) : (
-            <div className="space-y-2">
-              {pastSessions.map((sessionItem) => (
-                <div
-                  key={sessionItem.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-xs text-gray-700">
-                      {sessionItem.invite_code}
-                    </span>
-                    <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-600">
-                      Ended
-                    </span>
-                  </div>
-                  <span className="text-xs text-gray-500">
-                    Ended {formatDate(sessionItem.ended_at)}
-                  </span>
-                </div>
-              ))}
+              <button
+                type="button"
+                disabled={clearingEnded}
+                onClick={() => {
+                  void handleClearEndedSessions();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#b8c4d6] bg-[#eef2f8] px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-red-300 hover:bg-red-100/80 hover:text-red-800 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {clearingEnded ? "Clearing..." : "Clear ended"}
+              </button>
             </div>
-          )}
-        </section>
+
+            {showPastSessions && (
+              <div className="space-y-2">
+                {pastSessions.map((sessionItem) => (
+                  <div
+                    key={sessionItem.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#c6d0df] bg-[#eef2f8] px-4 py-2.5 text-sm"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span className="font-mono text-xs font-medium text-slate-800">
+                        {sessionItem.invite_code}
+                      </span>
+                      <span className="rounded-full border border-[#b8c4d6] bg-[#dfe5ee] px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                        Ended
+                      </span>
+                      <span className="text-xs text-slate-600">
+                        {formatDate(sessionItem.ended_at)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={deletingSessionId === sessionItem.id}
+                      onClick={() => {
+                        void handleDeleteEndedSession(sessionItem.id);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-[#b8c4d6] bg-[#f6f8fc] px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:border-red-300 hover:bg-red-100/80 hover:text-red-800 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {deletingSessionId === sessionItem.id
+                        ? "Deleting..."
+                        : "Delete"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </main>
     </div>
   );
@@ -695,7 +830,7 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-[#f8f9fb] text-sm text-gray-500">
+        <main className="flex min-h-screen items-center justify-center bg-[#dfe5ee] text-sm text-slate-700">
           Loading dashboard...
         </main>
       }

@@ -95,6 +95,9 @@ export function VideoPanel({
     peerDisconnected
   );
 
+  const remoteHasVideo =
+    Boolean(remoteStream) && remoteStream!.getVideoTracks().length > 0;
+
   return (
     <section
       aria-label="1-on-1 Video Panel"
@@ -102,7 +105,7 @@ export function VideoPanel({
     >
       {/* Main Remote Video Frame + Local PiP */}
       <div className="relative flex-1 overflow-hidden bg-zinc-900">
-        {remoteStream && peerConnected ? (
+        {remoteStream && peerConnected && remoteHasVideo ? (
           <video
             ref={remoteVideoRef}
             autoPlay
@@ -111,11 +114,24 @@ export function VideoPanel({
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
+            {remoteStream && peerConnected && (
+              <audio
+                ref={(el) => {
+                  if (el && el.srcObject !== remoteStream) {
+                    el.srcObject = remoteStream;
+                    void el.play().catch(() => undefined);
+                  }
+                }}
+                autoPlay
+              />
+            )}
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-zinc-800 text-zinc-400">
               <UserRound className="h-6 w-6" />
             </div>
             <p className="text-sm font-medium text-zinc-200">{peerLabel}</p>
-            <p className="text-xs text-zinc-400">{statusLabel}</p>
+            <p className="text-xs text-zinc-400">
+              {peerConnected ? "Audio connected (camera off)" : statusLabel}
+            </p>
             {peerPresent && !peerConnected && onRetryVideo && (
               <button
                 type="button"
@@ -169,7 +185,7 @@ export function VideoPanel({
       )}
 
       {/* Mic & Camera Toggle Controls */}
-      <div className="flex items-center justify-center gap-3 border-t border-gray-200 bg-white px-4 py-2.5">
+      <div className="flex items-center justify-center gap-3 border-t border-[#2d374b] bg-[#1b2230] px-4 py-2.5">
         <button
           type="button"
           onClick={onToggleMute}
@@ -178,8 +194,8 @@ export function VideoPanel({
           className={cn(
             "flex h-9 w-9 items-center justify-center rounded-full border transition",
             isMuted
-              ? "border-red-300 bg-red-50 text-red-600 hover:bg-red-100"
-              : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100"
+              ? "border-red-700/70 bg-red-950/70 text-red-300 hover:bg-red-900/70"
+              : "border-[#364259] bg-[#232c3d] text-slate-100 hover:bg-[#2b364a]"
           )}
         >
           {isMuted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
@@ -193,8 +209,8 @@ export function VideoPanel({
           className={cn(
             "flex h-9 w-9 items-center justify-center rounded-full border transition",
             isCameraOff
-              ? "border-red-300 bg-red-50 text-red-600 hover:bg-red-100"
-              : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100"
+              ? "border-red-700/70 bg-red-950/70 text-red-300 hover:bg-red-900/70"
+              : "border-[#364259] bg-[#232c3d] text-slate-100 hover:bg-[#2b364a]"
           )}
         >
           {isCameraOff ? (
