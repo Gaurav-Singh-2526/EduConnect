@@ -20,3 +20,6 @@ server/.env
 *.log
 .DS_Store
 Thumbs.db
+
+# Local documentation & SQL backups
+docs/
